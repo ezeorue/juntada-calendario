@@ -1,0 +1,14 @@
+project_id = "juntada"
+
+[auth]
+# Solo la Edge Function `invite` crea cuentas (con service_role y código válido).
+enable_signup = false
+site_url = "https://ezeorue.github.io/juntada-calendario/"
+additional_redirect_urls = ["https://ezeorue.github.io/juntada-calendario"]
+
+[auth.email]
+# El identificador es técnico (dominio reservado), así que nunca debe enviarse correo.
+enable_confirmations = false
+
+[functions.invite]
+verify_jwt = false
