@@ -1,13 +1,25 @@
 import { useState } from 'react'
 import { Clock, MapPin, Pencil, Trash2 } from 'lucide-react'
 import { formatTimeRange } from '../../utils/date'
+import { cn } from '../../utils/cn'
 import { Avatar } from '../ui/Avatar'
 import { Button } from '../ui/Button'
 
-export function EventCard({ event, creator, isMine, onEdit, onDelete }) {
+export function EventCard({
+  event,
+  creator,
+  isMine,
+  attendeeProfiles = [],
+  isAttending = false,
+  onToggleAttendance,
+  onEdit,
+  onDelete,
+}) {
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [attendanceBusy, setAttendanceBusy] = useState(false)
   const color = creator?.color ?? '#7C5CFF'
+  const attendeeNames = attendeeProfiles.map((profile) => profile.username)
 
   const handleDelete = async () => {
     setDeleting(true)
@@ -17,6 +29,18 @@ export function EventCard({ event, creator, isMine, onEdit, onDelete }) {
       // El panel ya mostró el error; dejamos la confirmación abierta.
     } finally {
       setDeleting(false)
+    }
+  }
+
+  const handleAttendance = async () => {
+    if (attendanceBusy || !onToggleAttendance) return
+    setAttendanceBusy(true)
+    try {
+      await onToggleAttendance(event.id)
+    } catch {
+      // El provider ya muestra el error.
+    } finally {
+      setAttendanceBusy(false)
     }
   }
 
@@ -70,13 +94,73 @@ export function EventCard({ event, creator, isMine, onEdit, onDelete }) {
         </p>
       ) : null}
 
-      <div className="mt-2.5 flex items-center gap-1.5 border-t border-line/60 pt-2">
-        <Avatar name={creator?.username} color={color} size={18} />
-        <p className="text-[10px] text-ink-faint">
-          <span className="font-semibold text-ink-soft">{creator?.username ?? 'Alguien'}</span>{' '}
-          {isMine ? 'lo agendaste vos' : 'lo agendó'}
-        </p>
+      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-line/60 pt-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Avatar name={creator?.username} color={color} size={18} />
+          <p className="truncate text-[10px] text-ink-faint">
+            <span className="font-semibold text-ink-soft">{creator?.username ?? 'Alguien'}</span>{' '}
+            {isMine ? 'lo agendaste vos' : 'lo agendó'}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={isAttending}
+          aria-label={`Asisto a ${event.title}`}
+          onClick={handleAttendance}
+          disabled={attendanceBusy}
+          className={cn(
+            'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-1 text-[10px] font-bold transition',
+            isAttending
+              ? 'border-mint/40 bg-mint-soft text-[#0b7357]'
+              : 'border-line bg-white/70 text-ink-soft hover:border-mint/30 hover:text-[#0b7357]',
+            attendanceBusy && 'opacity-70',
+          )}
+        >
+          {isAttending ? 'Asisto' : '¿Asistís?'}
+          <span
+            className={cn(
+              'relative h-3.5 w-6 rounded-full transition-colors',
+              isAttending ? 'bg-mint' : 'bg-line',
+            )}
+            aria-hidden="true"
+          >
+            <span
+              className={cn(
+                'absolute top-0.5 size-2.5 rounded-full bg-white shadow-sm transition-all',
+                isAttending ? 'left-3' : 'left-0.5',
+              )}
+            />
+          </span>
+        </button>
       </div>
+
+      {attendeeProfiles.length > 0 ? (
+        <div className="mt-2 flex items-center gap-2" aria-live="polite">
+          <div className="flex -space-x-1.5">
+            {attendeeProfiles.slice(0, 4).map((profile) => (
+              <Avatar
+                key={profile.id}
+                name={profile.username}
+                color={profile.color}
+                size={18}
+                className="ring-2 ring-white"
+              />
+            ))}
+            {attendeeProfiles.length > 4 ? (
+              <span className="grid size-[18px] place-items-center rounded-full bg-canvas text-[8px] font-bold text-ink-soft ring-2 ring-white">
+                +{attendeeProfiles.length - 4}
+              </span>
+            ) : null}
+          </div>
+          <p className="text-[10px] font-medium text-ink-soft" title={attendeeNames.join(', ')}>
+            {attendeeProfiles.length === 1
+              ? `${attendeeProfiles[0].username} asiste`
+              : `${attendeeProfiles.length} asisten`}
+          </p>
+        </div>
+      ) : null}
 
       {confirming ? (
         <div className="mt-2.5 rounded-xl border border-coral/20 bg-coral-soft/60 p-2.5">

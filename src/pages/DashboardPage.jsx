@@ -18,6 +18,7 @@ import {
 } from '../utils/date'
 import { Logo } from '../components/ui/Logo'
 import { Button } from '../components/ui/Button'
+import { collectPlanSuggestionDays } from '../utils/availability'
 import { Alert } from '../components/ui/Alert'
 import { Modal } from '../components/ui/Modal'
 import { Sidebar } from '../components/layout/Sidebar'
@@ -25,6 +26,7 @@ import { RealtimeBadge } from '../components/layout/RealtimeBadge'
 import { StatsRow } from '../components/calendar/StatsRow'
 import { CalendarToolbar, AvailabilityHint } from '../components/calendar/CalendarToolbar'
 import { MonthCalendar } from '../components/calendar/MonthCalendar'
+import { PlanSuggestionNotice } from '../components/calendar/PlanSuggestionNotice'
 import { DayDetailPanel } from '../components/day/DayDetailPanel'
 import { EventModal } from '../components/events/EventModal'
 
@@ -76,6 +78,19 @@ export function DashboardPage() {
     const { start, end } = monthRange(view.year, view.month)
     return [...myAvailabilitySet].filter((iso) => iso >= start && iso <= end).length
   }, [myAvailabilitySet, view])
+
+  const planSuggestions = useMemo(
+    () =>
+      collectPlanSuggestionDays({
+        year: view.year,
+        month: view.month,
+        fromISO: today,
+        totalPeople: profiles.length,
+        eventsByDate,
+        availabilitiesByDate,
+      }),
+    [view, today, profiles.length, eventsByDate, availabilitiesByDate],
+  )
 
   const syncViewForDate = (iso) => {
     const date = parseISODate(iso)
@@ -186,6 +201,12 @@ export function DashboardPage() {
             myFreeDays={myMonthAvailability}
             monthName={monthName}
             daysInMonth={daysInMonth}
+          />
+
+          <PlanSuggestionNotice
+            days={planSuggestions}
+            totalPeople={profiles.length}
+            onSelectDay={handleSelectDate}
           />
 
           {error ? (

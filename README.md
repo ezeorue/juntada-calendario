@@ -29,6 +29,9 @@ y un **código general de invitación** validado únicamente en el backend.
 - Comentario corto opcional por día (máx. 100 caracteres), con guardado automático; se muestra en el
   detalle del día.
 - Cada día muestra los avatares (colores) de quienes están disponibles.
+- Aviso de **buen día para armar un plan**: cuando el 60% del grupo (mínimo 2) está libre y el día
+  todavía no tiene eventos, aparece un destello en la celda y una tarjeta con los próximos días
+  sugeridos.
 - Estadísticas del mes: eventos, días con al menos una persona libre y días libres propios.
 - Leyenda visual que distingue eventos de disponibilidades.
 
@@ -38,10 +41,14 @@ y un **código general de invitación** validado únicamente en el backend.
 - CRUD completo con validación en cliente, restricciones en base de datos y RLS.
 - Modal de creación/edición con foco automático, cierre con `Esc`, bloqueo de scroll y
   confirmación inline antes de eliminar.
+- **Asistencia**: cada persona marca o desmarca “Asisto” con un switch; se ven los avatares de
+  quienes confirmaron y el cambio llega en vivo a todos. Quien crea el evento queda como asistente
+  automáticamente (trigger en la base) y puede desmarcarse si quiere.
 
 ### Tiempo real
-- Suscripciones a `profiles`, `events` y `availabilities` con limpieza al desmontar.
-- Actualizaciones optimistas en disponibilidad y color, con rollback si el servidor falla.
+- Suscripciones a `profiles`, `events`, `availabilities` y `event_attendees` con limpieza al
+  desmontar.
+- Actualizaciones optimistas en disponibilidad, asistencia y color, con rollback si el servidor falla.
 - Indicador de estado: **En vivo**, **Conectando…** o **Sin tiempo real**.
 
 ### Interfaz
@@ -62,7 +69,7 @@ y un **código general de invitación** validado únicamente en el backend.
 | Datos | Supabase Postgres + PostgREST + Realtime |
 | Auth | Supabase Auth (email/password sintético) |
 | Backend privado | Supabase Edge Function `invite` (Deno) |
-| Deploy | GitHub Actions → GitHub Pages |
+| Deploy | GitHub Pages (rama `gh-pages`) |
 | Tests | `node:test` para utilidades puras |
 
 ---
@@ -77,15 +84,15 @@ calendario-colaborativo/
 ├─ src/
 │  ├─ components/
 │  │  ├─ auth/                       # InviteGate, LoginForm, RegisterForm
-│  │  ├─ calendar/                   # toolbar, grilla mensual, celda, estadísticas
+│  │  ├─ calendar/                   # toolbar, aviso de plan, grilla mensual, celda, stats
 │  │  ├─ day/                        # panel de detalle del día
-│  │  ├─ events/                     # modal, formulario y tarjeta de evento
+│  │  ├─ events/                     # modal, formulario y tarjeta de evento (con asistencia)
 │  │  ├─ layout/                     # sidebar y badge de tiempo real
 │  │  └─ ui/                         # botones, campos, modal, avatar, toasts, etc.
 │  ├─ contexts/                      # Auth, Calendar (datos + realtime), Toast
 │  ├─ hooks/                         # media query, escape, scroll lock
 │  ├─ pages/                         # Login, Dashboard, Setup, error de conexión
-│  ├─ services/                      # Supabase, auth, perfiles, eventos, disponibilidad
+│  ├─ services/                      # Supabase, auth, perfiles, eventos, asistencia, disponibilidad
 │  ├─ styles/index.css               # design system Tailwind v4
 │  ├─ utils/                         # fechas, validación, colores, disponibilidad, auth
 │  ├─ App.jsx
@@ -95,7 +102,9 @@ calendario-colaborativo/
 │  ├─ migrations/
 │  │  ├─ 20261207120000_init_calendar.sql
 │  │  ├─ 20261207120100_enable_realtime.sql
-│  │  └─ 20261207130000_availability_slots.sql
+│  │  ├─ 20261207130000_availability_slots.sql
+│  │  ├─ 20261209120000_event_attendees.sql
+│  │  └─ 20261209130000_event_creator_attends.sql
 │  └─ config.toml
 ├─ tests/                            # fechas, validación, disponibilidad y auth
 ├─ .env.example
@@ -194,12 +203,17 @@ Ejecutar en orden el contenido de:
 1. `supabase/migrations/20261207120000_init_calendar.sql`
 2. `supabase/migrations/20261207120100_enable_realtime.sql`
 3. `supabase/migrations/20261207130000_availability_slots.sql`
+4. `supabase/migrations/20261209120000_event_attendees.sql`
+5. `supabase/migrations/20261209130000_event_creator_attends.sql`
 
 La primera migración crea tablas, funciones, triggers, políticas RLS, grants e índices. La segunda
-publica las tres tablas en `supabase_realtime` y activa `REPLICA IDENTITY FULL`. La tercera agrega
-las franjas (`available_lunch`, `available_dinner`) y el comentario (`note`) a `availabilities`.
+publica `profiles`, `events` y `availabilities` en `supabase_realtime` y activa `REPLICA IDENTITY
+FULL`. La tercera agrega las franjas (`available_lunch`, `available_dinner`) y el comentario
+(`note`) a `availabilities`. La cuarta crea `event_attendees` (asistencias) y la suma a Realtime.
+La quinta agrega el trigger que marca al creador del evento como asistente y rellena los eventos
+existentes.
 
-> Si ya tenías aplicadas las dos primeras, `supabase db push` solo ejecutará la tercera. Las filas
+> Si ya tenías aplicadas las primeras, `supabase db push` solo ejecutará las que falten. Las filas
 > de disponibilidad existentes se convierten a **mediodía y noche** para no perder información.
 
 ### 6.3 Modelo de datos
@@ -240,6 +254,19 @@ las franjas (`available_lunch`, `available_dinner`) y el comentario (`note`) a `
 | `created_at` | `timestamptz` | |
 | — | — | Única `(user_id, available_date)`; `check` de al menos una franja y de longitud del comentario. |
 
+**`public.event_attendees`** — confirmaciones de asistencia
+
+| Columna | Tipo | Notas |
+| --- | --- | --- |
+| `event_id` | `uuid` | FK a `events` `on delete cascade`. |
+| `user_id` | `uuid` | FK a `profiles` `on delete cascade`. |
+| `created_at` | `timestamptz` | Default `now()`. |
+| — | — | PK compuesta `(event_id, user_id)`: una sola confirmación por persona y evento. |
+
+La fila existe solo cuando alguien confirma, así que el switch agrega o borra la fila. El trigger
+`events_creator_attends` inserta al creador en cuanto se crea el evento (y la migración rellenó los
+eventos anteriores); después puede desmarcarse como cualquiera.
+
 **Tablas privadas** (sin políticas RLS, inaccesibles para `anon`/`authenticated`):
 `app_settings` (código de invitación como `salt:sha256`) e `invite_attempts` (rate limit).
 
@@ -250,6 +277,7 @@ las franjas (`available_lunch`, `available_dinner`) y el comentario (`note`) a `
 | `profiles` | Todo usuario autenticado | Trigger de Auth | Solo la fila propia y **solo `color`** | No |
 | `events` | Todo usuario autenticado | `user_id = auth.uid()` | Solo filas propias | Solo filas propias |
 | `availabilities` | Todo usuario autenticado | `user_id = auth.uid()` | Solo filas propias | Solo filas propias |
+| `event_attendees` | Todo usuario autenticado | `user_id = auth.uid()` | No | Solo filas propias |
 | `app_settings` | Nadie (salvo service_role) | — | — | — |
 | `invite_attempts` | Nadie (salvo service_role) | — | — | — |
 
@@ -334,34 +362,67 @@ delete from public.invite_attempts;
 
 ### 6.6 Realtime
 
-La migración ya agrega `profiles`, `events` y `availabilities` a la publicación
+La migración ya agrega `profiles`, `events`, `availabilities` y `event_attendees` a la publicación
 `supabase_realtime`, con `REPLICA IDENTITY FULL` para recibir también los `DELETE`. Verificá en
-*Database → Replication* que las tres tablas figuren en la publicación.
+*Database → Replication* que las cuatro tablas figuren en la publicación.
 
-La app se suscribe a las tres tablas y elimina el canal en el cleanup del `useEffect`. Las políticas
-SELECT de RLS también se aplican a Realtime: todos los usuarios autenticados pueden recibir los
-cambios.
+La app se suscribe a las cuatro tablas y elimina el canal en el cleanup del `useEffect`. Las
+políticas SELECT de RLS también se aplican a Realtime: todos los usuarios autenticados pueden recibir
+los cambios.
 
 ---
 
 ## 7. Publicación en GitHub Pages
 
-El workflow `.github/workflows/deploy.yml` compila, testea y publica en cada push a `main`.
+El sitio está publicado en **GitHub Pages** desde la rama **`gh-pages`**:
 
-### 7.1 Preparar el repositorio
+**https://ezeorue.github.io/juntada-calendario/**
 
-1. Subir **el contenido de `calendario-colaborativo/`** como raíz del repositorio (o mover la
-   carpeta y usarla como proyecto).
-2. En GitHub: *Settings → Pages → Build and deployment → Source*: **GitHub Actions**.
+La app no usa router por URL: todo ocurre en `/`. Igual, `dist/404.html` es la red de seguridad de
+Pages, y el proyecto de Supabase ya tiene `site_url` y la URL de Pages en *Redirect URLs*.
+
+### 7.1 Publicación actual (rama `gh-pages`)
+
+No requiere permisos especiales del token y es lo que está activo hoy:
+
+```bash
+# 1. build con la ruta base del repositorio
+VITE_BASE_PATH=/juntada-calendario/ npm run build
+
+# 2. publicar dist/ en la rama gh-pages
+cd dist
+touch .nojekyll                       # evita que Pages filtre archivos _*
+git init -b gh-pages
+git add -A
+git commit -m "deploy: $(date +%F)"
+git push -f origin gh-pages
+```
+
+En *Settings → Pages* la fuente queda en **Deploy from a branch → `gh-pages` → `/ (root)`**.
+
+> Actualizar el sitio es manual: repetir los pasos después de cada cambio que quieras publicar.
+
+### 7.2 Automatizar con GitHub Actions (opcional)
+
+El workflow `.github/workflows/deploy.yml` compila, testea y publica en cada push a `main`. Para
+usarlo hace falta que el token de `gh` tenga el scope **`workflow`**:
+
+```bash
+gh auth refresh -h github.com -s workflow
+gh auth status        # debe listar 'workflow'
+```
+
+Después:
+
+1. Quitar `.github/` de `.git/info/exclude` y pushear el workflow.
+2. En *Settings → Pages → Source*: **GitHub Actions**.
 3. En *Settings → Secrets and variables → Actions*:
-   - **Secrets**
-     - `VITE_SUPABASE_URL`
-     - `VITE_SUPABASE_ANON_KEY` (publishable/anon; nunca service_role)
-   - **Variables**
-     - `VITE_AUTH_EMAIL_DOMAIN` (opcional; default `juntada.invalid`)
+   - **Secrets**: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (publishable/anon; nunca
+     `service_role`).
+   - **Variables**: `VITE_AUTH_EMAIL_DOMAIN` (opcional; default `juntada.invalid`).
 4. Push a `main`. El workflow calcula `VITE_BASE_PATH` como `/<nombre-del-repo>/`.
 
-### 7.2 Ruta base
+### 7.3 Ruta base
 
 - Repositorio de proyecto (`usuario.github.io/mi-repo`) → base `/mi-repo/`. El workflow ya lo hace.
 - Repositorio raíz (`usuario.github.io`) o dominio propio → base `/`. Ajustá el env del workflow:
@@ -372,7 +433,7 @@ VITE_BASE_PATH: /
 
 - Desarrollo local → podés omitir `VITE_BASE_PATH` (queda `/`).
 
-### 7.3 Fallback de SPA
+### 7.4 Fallback de SPA
 
 `npm run build` copia `dist/index.html` a `dist/404.html`. GitHub Pages sirve ese archivo en rutas
 desconocidas, por lo que recargar una URL interna no rompe la app. Como la app no usa router por
@@ -386,21 +447,24 @@ URL, esto es una red de seguridad.
 npm test
 ```
 
-Cubre 28 casos: matriz mensual (incluido año bisiesto y cambio de año), parseo/normalización de
+Cubre 31 casos: matriz mensual (incluido año bisiesto y cambio de año), parseo/normalización de
 fechas y horas, agrupación y orden de eventos, validación de username/contraseña/eventos/código,
-franjas de disponibilidad y comentario (incluido el límite de 100), colores, y derivación
-determinista del email técnico.
+franjas de disponibilidad y comentario (incluido el límite de 100), sugerencia de plan, colores, y
+derivación determinista del email técnico.
 
 Verificación realizada en este entorno:
-- `npm test` → 23/23.
+- `npm test` → 31/31.
 - `npm run build` → build de producción correcto, con `dist/404.html`.
-- Prueba end-to-end de la UI real (login, invitación, dashboard, CRUD de eventos, disponibilidad,
-  cambio de color, sheet mobile y drawer) contra un backend Supabase simulado fuera del proyecto.
-- Inserción en vivo recibida por WebSocket y reflejada en la UI sin recargar.
+- Prueba end-to-end contra el proyecto Supabase real (`cfbbitryworsddbqwezt`): código de invitación,
+  alta de cuenta, dashboard, disponibilidad con franjas y comentario, CRUD de eventos, asistencia y
+  cambio de color.
+- Asistencia probada de punta a punta: el switch cambia, se refleja en la lista de asistentes y
+  persiste tras recargar; el aviso de plan aparece en el mes y en el detalle del día.
+- Quien crea un evento aparece como asistente sin tocar nada (verificado también tras recargar).
+- Publicación verificada en `https://ezeorue.github.io/juntada-calendario/`.
 
-**Pendiente de verificación del propietario:** no había credenciales ni Docker en el entorno, así
-que la integración contra un proyecto Supabase real debe hacerse siguiendo esta guía y probando el
-flujo completo (ver §10).
+> Para el desarrollo local, la Edge Function `invite` acepta orígenes `localhost`/`127.0.0.1` en
+> CORS, así que `npm run dev` funciona sin tocar `ALLOWED_ORIGIN`.
 
 ---
 

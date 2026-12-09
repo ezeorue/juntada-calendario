@@ -20,7 +20,7 @@ import {
   todayISO,
 } from '../../utils/date'
 import { cn } from '../../utils/cn'
-import { availabilitySlotLabel } from '../../utils/availability'
+import { availabilitySlotLabel, isPlanSuggestion } from '../../utils/availability'
 import { Avatar } from '../ui/Avatar'
 import { Button } from '../ui/Button'
 import { Skeleton } from '../ui/Skeleton'
@@ -43,6 +43,9 @@ export function DayDetailPanel({
     myAvailabilitySet,
     toggleAvailability,
     updateMyAvailability,
+    attendeesByEvent,
+    myAttendanceSet,
+    toggleAttendance,
     deleteEvent,
     loading,
   } = useCalendar()
@@ -57,6 +60,12 @@ export function DayDetailPanel({
   const lunch = Boolean(myRow?.available_lunch)
   const dinner = Boolean(myRow?.available_dinner)
   const isToday = dateISO === todayISO()
+  const isPast = dateISO < todayISO()
+  const suggestion = !isPast && isPlanSuggestion({
+    availableCount: availableRows.length,
+    totalPeople: profiles.length,
+    eventsCount: events.length,
+  })
   const [availabilityBusy, setAvailabilityBusy] = useState(false)
   const [noteDraft, setNoteDraft] = useState(myRow?.note ?? '')
   const [noteStatus, setNoteStatus] = useState('idle')
@@ -370,17 +379,33 @@ export function DayDetailPanel({
                 <Skeleton className="h-20 rounded-2xl" />
               </>
             ) : events.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-line bg-white/40 px-4 py-6 text-center">
-                <span className="mx-auto grid size-10 place-items-center rounded-full bg-canvas text-ink-faint">
-                  <Coffee className="size-[18px]" />
+              <div
+                className={cn(
+                  'rounded-2xl border px-4 py-6 text-center',
+                  suggestion
+                    ? 'border-sun/40 bg-gradient-to-b from-sun-soft/70 to-white/50'
+                    : 'border-dashed border-line bg-white/40',
+                )}
+              >
+                <span
+                  className={cn(
+                    'mx-auto grid size-10 place-items-center rounded-full',
+                    suggestion ? 'bg-sun text-[#8a5a05]' : 'bg-canvas text-ink-faint',
+                  )}
+                >
+                  {suggestion ? <Sparkles className="size-[18px]" /> : <Coffee className="size-[18px]" />}
                 </span>
-                <p className="mt-2 text-[12px] font-semibold text-ink">Nada agendado por acá</p>
+                <p className="mt-2 text-[12px] font-semibold text-ink">
+                  {suggestion ? 'Buen día para armar algo' : 'Nada agendado por acá'}
+                </p>
                 <p className="mt-0.5 text-[10px] text-ink-faint">
-                  El día está libre. ¿Lo convertimos en plan?
+                  {suggestion
+                    ? `${availableRows.length} de ${profiles.length} están libres y todavía no hay plan.`
+                    : 'El día está libre. ¿Lo convertimos en plan?'}
                 </p>
                 <Button
                   size="sm"
-                  variant="soft"
+                  variant={suggestion ? 'accent' : 'soft'}
                   className="mt-3"
                   onClick={() => onCreateEvent(dateISO)}
                 >
@@ -388,16 +413,26 @@ export function DayDetailPanel({
                 </Button>
               </div>
             ) : (
-              events.map((event) => (
-                <EventCard
-                  key={event.id}
-                  event={event}
-                  creator={profileById.get(event.user_id)}
-                  isMine={event.user_id === me?.id}
-                  onEdit={onEditEvent}
-                  onDelete={handleDelete}
-                />
-              ))
+              events.map((event) => {
+                const attendeeProfiles = (attendeesByEvent.get(event.id) ?? [])
+                  .map((row) => profileById.get(row.user_id))
+                  .filter(Boolean)
+                  .sort((a, b) => a.username.localeCompare(b.username, 'es'))
+
+                return (
+                  <EventCard
+                    key={event.id}
+                    event={event}
+                    creator={profileById.get(event.user_id)}
+                    isMine={event.user_id === me?.id}
+                    attendeeProfiles={attendeeProfiles}
+                    isAttending={myAttendanceSet.has(event.id)}
+                    onToggleAttendance={toggleAttendance}
+                    onEdit={onEditEvent}
+                    onDelete={handleDelete}
+                  />
+                )
+              })
             )}
           </div>
         </section>

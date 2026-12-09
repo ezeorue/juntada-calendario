@@ -18,6 +18,12 @@ import {
   updateEvent as updateEventService,
 } from '../services/eventService'
 import {
+  addEventAttendee,
+  attendanceKey,
+  listEventAttendees,
+  removeEventAttendee,
+} from '../services/attendanceService'
+import {
   deleteAvailability,
   listAvailabilities,
   upsertAvailability as upsertAvailabilityService,
@@ -48,6 +54,11 @@ function upsertAvailability(list, row) {
   return [...withoutConflicts, row]
 }
 
+function upsertAttendance(list, row) {
+  const key = attendanceKey(row)
+  return [...list.filter((item) => attendanceKey(item) !== key), row]
+}
+
 export function CalendarProvider({ children }) {
   const { session, profile: authProfile } = useAuth()
   const toast = useToast()
@@ -56,6 +67,7 @@ export function CalendarProvider({ children }) {
   const [profiles, setProfiles] = useState([])
   const [events, setEvents] = useState([])
   const [availabilities, setAvailabilities] = useState([])
+  const [attendees, setAttendees] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [reloadToken, setReloadToken] = useState(0)
@@ -63,16 +75,23 @@ export function CalendarProvider({ children }) {
 
   const availabilitiesRef = useRef([])
   const availabilityQueueRef = useRef(new Map())
+  const attendeesRef = useRef([])
+  const attendanceQueueRef = useRef(new Map())
 
   useEffect(() => {
     availabilitiesRef.current = availabilities
   }, [availabilities])
 
   useEffect(() => {
+    attendeesRef.current = attendees
+  }, [attendees])
+
+  useEffect(() => {
     if (!userId || !supabase) {
       setProfiles([])
       setEvents([])
       setAvailabilities([])
+      setAttendees([])
       setLoading(false)
       setRealtimeStatus('idle')
       return undefined
@@ -92,6 +111,7 @@ export function CalendarProvider({ children }) {
         setProfiles((current) => current.filter((item) => item.id !== removedId))
         setEvents((current) => current.filter((item) => item.user_id !== removedId))
         setAvailabilities((current) => current.filter((item) => item.user_id !== removedId))
+        setAttendees((current) => current.filter((item) => item.user_id !== removedId))
         return
       }
       if (!row?.id) return
@@ -118,6 +138,20 @@ export function CalendarProvider({ children }) {
       if (payload.new?.id) setAvailabilities((current) => upsertAvailability(current, payload.new))
     }
 
+    const applyAttendance = (payload) => {
+      if (!active) return
+      if (payload.eventType === 'DELETE') {
+        const removed = payload.old
+        if (!removed?.event_id || !removed?.user_id) return
+        const key = attendanceKey(removed)
+        setAttendees((current) => current.filter((item) => attendanceKey(item) !== key))
+        return
+      }
+      if (payload.new?.event_id && payload.new?.user_id) {
+        setAttendees((current) => upsertAttendance(current, payload.new))
+      }
+    }
+
     const channel = supabase
       .channel(`juntada:calendar:${userId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, applyProfiles)
@@ -126,6 +160,11 @@ export function CalendarProvider({ children }) {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'availabilities' },
         applyAvailability,
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'event_attendees' },
+        applyAttendance,
       )
       .subscribe((status) => {
         if (!active) return
@@ -137,15 +176,17 @@ export function CalendarProvider({ children }) {
     const load = async ({ silent = false } = {}) => {
       if (!silent) setLoading(true)
       try {
-        const [nextProfiles, nextEvents, nextAvailabilities] = await Promise.all([
+        const [nextProfiles, nextEvents, nextAvailabilities, nextAttendees] = await Promise.all([
           listProfiles(),
           listEvents(),
           listAvailabilities(),
+          listEventAttendees(),
         ])
         if (!active) return
         setProfiles(nextProfiles)
         setEvents(nextEvents)
         setAvailabilities(nextAvailabilities)
+        setAttendees(nextAttendees)
         setError(null)
       } catch (cause) {
         if (!active) return
@@ -204,11 +245,78 @@ export function CalendarProvider({ children }) {
     [myAvailabilityByDate],
   )
 
+  const attendeesByEvent = useMemo(() => {
+    const map = new Map()
+    for (const item of attendees) {
+      const list = map.get(item.event_id)
+      if (list) list.push(item)
+      else map.set(item.event_id, [item])
+    }
+    return map
+  }, [attendees])
+
+  const myAttendanceSet = useMemo(
+    () => new Set(attendees.filter((item) => item.user_id === userId).map((item) => item.event_id)),
+    [attendees, userId],
+  )
+
+  const toggleAttendance = useCallback(
+    (eventId) => {
+      if (!userId) return Promise.resolve(null)
+
+      const key = `${eventId}:${userId}`
+      const existing = attendeesRef.current.find((item) => attendanceKey(item) === key) ?? null
+      const optimistic = {
+        event_id: eventId,
+        user_id: userId,
+        created_at: existing?.created_at ?? new Date().toISOString(),
+      }
+
+      setAttendees((current) =>
+        existing
+          ? current.filter((item) => attendanceKey(item) !== key)
+          : upsertAttendance(current, optimistic),
+      )
+
+      const previous = attendanceQueueRef.current.get(eventId) ?? Promise.resolve()
+      const chained = previous
+        .catch(() => {})
+        .then(async () => {
+          try {
+            if (existing) await removeEventAttendee(eventId, userId)
+            else await addEventAttendee(eventId, userId)
+            return !existing
+          } catch (cause) {
+            setAttendees((current) =>
+              existing
+                ? upsertAttendance(current, existing)
+                : current.filter((item) => attendanceKey(item) !== key),
+            )
+            toast.error(readableError(cause, 'No pudimos guardar tu asistencia.'))
+            throw cause
+          }
+        })
+
+      attendanceQueueRef.current.set(eventId, chained)
+      return chained
+    },
+    [userId, toast],
+  )
+
   const createEvent = useCallback(
     async (payload) => {
       if (!userId) throw new Error('Sesión no disponible.')
       const row = await createEventService(userId, payload)
       setEvents((current) => upsertById(current, row))
+      // Quien crea el evento ya asiste; el trigger de la base lo garantiza y
+      // acá lo reflejamos al instante (por si Realtime tarda o está caído).
+      setAttendees((current) =>
+        upsertAttendance(current, {
+          event_id: row.id,
+          user_id: row.user_id ?? userId,
+          created_at: row.created_at ?? new Date().toISOString(),
+        }),
+      )
       return row
     },
     [userId],
@@ -223,6 +331,7 @@ export function CalendarProvider({ children }) {
   const deleteEvent = useCallback(async (eventId) => {
     await deleteEventService(eventId)
     setEvents((current) => current.filter((item) => item.id !== eventId))
+    setAttendees((current) => current.filter((item) => item.event_id !== eventId))
   }, [])
 
   const runAvailabilityTask = useCallback((availableDate, task) => {
@@ -355,6 +464,7 @@ export function CalendarProvider({ children }) {
       profiles,
       events,
       availabilities,
+      attendees,
       loading,
       error,
       reload,
@@ -365,11 +475,14 @@ export function CalendarProvider({ children }) {
       availabilitiesByDate,
       myAvailabilityByDate,
       myAvailabilitySet,
+      attendeesByEvent,
+      myAttendanceSet,
       createEvent,
       updateEvent,
       deleteEvent,
       toggleAvailability,
       updateMyAvailability,
+      toggleAttendance,
       changeMyColor,
       isRealtime: realtimeStatus === 'connected',
     }),
@@ -377,6 +490,7 @@ export function CalendarProvider({ children }) {
       profiles,
       events,
       availabilities,
+      attendees,
       loading,
       error,
       reload,
@@ -387,11 +501,14 @@ export function CalendarProvider({ children }) {
       availabilitiesByDate,
       myAvailabilityByDate,
       myAvailabilitySet,
+      attendeesByEvent,
+      myAttendanceSet,
       createEvent,
       updateEvent,
       deleteEvent,
       toggleAvailability,
       updateMyAvailability,
+      toggleAttendance,
       changeMyColor,
     ],
   )

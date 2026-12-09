@@ -1,4 +1,4 @@
-import { Check, Plus } from 'lucide-react'
+import { Check, Plus, Sparkles } from 'lucide-react'
 import { normalizeTime } from '../../utils/date'
 import { hexToRgba } from '../../utils/colors'
 import { cn } from '../../utils/cn'
@@ -8,6 +8,7 @@ export function CalendarDayCell({
   events,
   availableProfiles,
   availableSummary,
+  suggestedPlan = false,
   isToday,
   isSelected,
   inMonth,
@@ -32,7 +33,7 @@ export function CalendarDayCell({
 
   const ariaLabel = availabilityMode
     ? `${isMine ? 'Desmarcar' : 'Marcar'} disponibilidad el ${day.day} de ${day.date.toLocaleDateString('es', { month: 'long' })}`
-    : `Ver el ${day.day} de ${day.date.toLocaleDateString('es', { month: 'long' })}. ${events.length} eventos, ${availableProfiles.length} personas disponibles${slotSummary ? `: ${slotSummary}` : ''}.`
+    : `Ver el ${day.day} de ${day.date.toLocaleDateString('es', { month: 'long' })}. ${events.length} eventos, ${availableProfiles.length} personas disponibles${slotSummary ? `: ${slotSummary}` : ''}.${suggestedPlan ? ' Buen día para armar un plan.' : ''}`
 
   return (
     <div
@@ -70,6 +71,15 @@ export function CalendarDayCell({
           </span>
 
           <div className="flex items-center gap-0.5">
+            {suggestedPlan ? (
+              <span
+                className="grid size-4 place-items-center rounded-full bg-sun text-[#8a5a05] sm:size-5"
+                title="Buen día para armar un plan"
+                aria-label="Buen día para armar un plan"
+              >
+                <Sparkles className="size-2.5 sm:size-3" strokeWidth={2.6} />
+              </span>
+            ) : null}
             {isMine && availabilityMode ? (
               <span className="grid size-4 place-items-center rounded-full bg-mint text-white sm:size-5">
                 <Check className="size-2.5 sm:size-3" strokeWidth={3} />

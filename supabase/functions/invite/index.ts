@@ -43,6 +43,23 @@ const EMAIL_PATTERN = /^[a-z0-9][a-z0-9._-]*@[a-z0-9.-]+\.[a-z]{2,}$/i
 
 const encoder = new TextEncoder()
 
+// Desarrollo local: Vite usa puertos variables, así que aceptamos cualquier
+// localhost/127.0.0.1 además de los orígenes configurados.
+const LOCAL_ORIGIN_PATTERN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/
+
+function isAllowedOrigin(origin: string, allowed: string[]): boolean {
+  if (!origin) return false
+  if (allowed.includes(origin)) return true
+  if (allowed.includes('*')) return true
+
+  const matchesPattern = allowed.some(
+    (entry) => entry.endsWith('/*') && origin.startsWith(entry.slice(0, -1)),
+  )
+  if (matchesPattern) return true
+
+  return allowed.some((entry) => entry === 'localhost') && LOCAL_ORIGIN_PATTERN.test(origin)
+}
+
 function resolveOrigin(request: Request): string {
   const configured = (Deno.env.get('ALLOWED_ORIGIN') ?? '*').trim()
   if (!configured || configured === '*') return '*'
@@ -52,7 +69,10 @@ function resolveOrigin(request: Request): string {
     .map((value) => value.trim())
     .filter(Boolean)
   const origin = request.headers.get('origin') ?? ''
-  return allowed.includes(origin) ? origin : (allowed[0] ?? '*')
+
+  if (LOCAL_ORIGIN_PATTERN.test(origin)) return origin
+  if (isAllowedOrigin(origin, allowed)) return origin
+  return allowed[0] ?? '*'
 }
 
 function corsHeaders(origin: string): Record<string, string> {

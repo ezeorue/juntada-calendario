@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { WEEKDAY_SHORT, buildMonthDays } from '../../utils/date'
-import { availabilitySummary } from '../../utils/availability'
+import { availabilitySummary, isPlanSuggestion } from '../../utils/availability'
 import { CalendarDayCell } from './CalendarDayCell'
 import { Skeleton } from '../ui/Skeleton'
 
@@ -69,14 +69,23 @@ export function MonthCalendar({
               .filter(Boolean)
               .sort((a, b) => a.username.localeCompare(b.username, 'es'))
             const availableSummary = availabilitySummary(availableRows, profileById)
+            const dayEvents = decoratedEvents.get(day.iso) ?? []
+            const suggestedPlan =
+              day.iso >= today &&
+              isPlanSuggestion({
+                availableCount: availableProfiles.length,
+                totalPeople: profileById.size,
+                eventsCount: dayEvents.length,
+              })
 
             return (
               <CalendarDayCell
                 key={day.iso}
                 day={day}
-                events={decoratedEvents.get(day.iso) ?? []}
+                events={dayEvents}
                 availableProfiles={availableProfiles}
                 availableSummary={availableSummary}
+                suggestedPlan={suggestedPlan}
                 isToday={day.iso === today}
                 isSelected={day.iso === selectedDate}
                 inMonth={day.inMonth}
